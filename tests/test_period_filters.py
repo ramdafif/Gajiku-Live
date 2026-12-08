@@ -201,8 +201,11 @@ def test_dashboard_export_company_options_are_parent_companies(period_harness):
     period_harness.login('super@fixture.test')
     html, context = period_harness.render('/superadmin/dashboard')
     assert set(context['companies']) == {'Fixture PT One', 'Fixture PT Two'}
-    assert '<option value="Fixture PT One"' in html
-    assert '<option value="Project 1"' not in html
+    company_select = html.split('id="export-company"', 1)[1].split('</select>', 1)[0]
+    assert '<option value="Fixture PT One"' in company_select
+    assert '<option value="Project 1"' not in company_select
+    project_select = html.split('id="export-project"', 1)[1].split('</select>', 1)[0]
+    assert '<option value="Project 1"' in project_select
 
 
 @pytest.mark.parametrize("file_format", ["csv", "xlsx"])

@@ -1,0 +1,14 @@
+{% macro cycle_filter(id, selected='ALL', options=[]) %}
+<div class="field">
+  <label for="{{ id }}">Siklus / cutoff</label>
+  <select id="{{ id }}" name="siklus">
+    <option value="ALL"{% if selected == 'ALL' %} selected{% endif %}>Semua siklus / cutoff</option>
+    {% if selected != 'ALL' and selected not in options|map(attribute=0)|list %}
+    <option value="" selected disabled>Pilihan tidak tersedia</option>
+    {% endif %}
+    {% for value,label in options %}
+    <option value="{{ value }}"{% if selected == value %} selected{% endif %}>{{ label }}</option>
+    {% endfor %}
+  </select>
+</div>
+{% endmacro %}

@@ -61,12 +61,12 @@ def _current_period_range():
 def _build_export_bytes(rows):
     headers = [
         "ID", "Tanggal", "Periode", "ID Pegawai", "Pegawai", "Email",
-        "Perusahaan", "Jabatan", "Tipe Rekening", "No_Rek Bank",
+        "Perusahaan", "Projects", "Jabatan", "Tipe Rekening", "No_Rek Bank",
         "Produk", "Nominal", "Admin", "Status", "Keterangan", "Dibuat",
     ]
     values = ([
         row["id"], row["tanggal"], row["periode"], row["id_pegawai"],
-        row["pegawai"], row["email_user"], row["perusahaan"], row["jabatan"],
+        row["pegawai"], row["email_user"], row["perusahaan"], row["project"], row["jabatan"],
         _short_rekening_label(row["rekening_tujuan_label"]), row["no_rekening"],
         row["product"], row["nominal"], row["admin_fee"], row["status"],
         row["keterangan"] or "", row["created_at"],
@@ -83,7 +83,8 @@ def _export_current_period():
                u.name AS pegawai,
                u.email AS email_user,
                COALESCE(p.id_pegawai,'') AS id_pegawai,
-               COALESCE(p.perusahaan,'') AS perusahaan,
+               COALESCE(p.perusahaan_induk,'') AS perusahaan,
+               COALESCE(p.perusahaan,'') AS project,
                COALESCE(p.jabatan,'') AS jabatan,
                COALESCE(NULLIF(t.rekening_tujuan,''), p.no_rekening, '') AS no_rekening,
                COALESCE(NULLIF(t.rekening_tujuan_label,''), 'No_Rek Bank') AS rekening_tujuan_label,

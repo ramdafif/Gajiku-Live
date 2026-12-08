@@ -309,8 +309,8 @@ class AuditRegression(unittest.TestCase):
         self.assertEqual(sheet.freeze_panes, 'A2')
         self.assertFalse(sheet.sheet_view.showGridLines)
         self.assertIsNone(sheet.auto_filter.ref)
-        self.assertEqual(sheet.tables['TransaksiExport'].ref, 'A1:P3')
-        self.assertEqual(sheet.tables['TransaksiExport'].autoFilter.ref, 'A1:P3')
+        self.assertEqual(sheet.tables['TransaksiExport'].ref, 'A1:R3')
+        self.assertEqual(sheet.tables['TransaksiExport'].autoFilter.ref, 'A1:R3')
         self.assertTrue(sheet['A1'].font.bold)
         columns = {cell.value: cell.column for cell in sheet[1]}
         rows = list(sheet.values)[1:]
@@ -330,8 +330,8 @@ class AuditRegression(unittest.TestCase):
             self.assertIn('Rp', sheet.cell(row_index, columns['Nominal']).number_format)
             self.assertTrue(sheet.cell(row_index, columns['Keterangan']).alignment.wrap_text)
             self.assertGreater(sheet.row_dimensions[row_index].height, 22)
-        self.assertGreaterEqual(sheet.column_dimensions['J'].width, 23)
-        self.assertLessEqual(sheet.column_dimensions['O'].width, 60)
+        self.assertGreaterEqual(sheet.column_dimensions['K'].width, 23)
+        self.assertLessEqual(sheet.column_dimensions['Q'].width, 60)
         self.assertFalse(any(cell.data_type == 'f' for row in sheet for cell in row))
         workbook.close()
 
@@ -341,7 +341,7 @@ class AuditRegression(unittest.TestCase):
         self.query("UPDATE transactions SET product='reg' WHERE id=11")
         self.login('super@fixture.test')
         for file_format in ('csv', 'xlsx'):
-            for cycle, expected in (('all', {1, 2, 11, 12}), ('A', {1, 2, 11, 12}), ('W2', {1, 11})):
+            for cycle, expected in (('all', {1, 2, 11, 12}), ('A', {2, 12}), ('W2', {1, 11})):
                 with self.subTest(file_format=file_format, cycle=cycle):
                     response = self.client.get('/superadmin/export_range', query_string={
                         'start': TODAY, 'end': TODAY, 'format': file_format, 'siklus': cycle,
@@ -398,7 +398,7 @@ class AuditRegression(unittest.TestCase):
         self.assertEqual(self.export_rows(response, 'xlsx'), [])
         workbook = load_workbook(io.BytesIO(response.data))
         self.assertEqual(workbook.active.max_row, 1)
-        self.assertEqual(workbook.active.auto_filter.ref, 'A1:P1')
+        self.assertEqual(workbook.active.auto_filter.ref, 'A1:R1')
         self.assertEqual(len(workbook.active.tables), 0)
         workbook.close()
 
@@ -434,7 +434,13 @@ class AuditRegression(unittest.TestCase):
         self.assertEqual(sheet.freeze_panes, 'A2')
         self.assertEqual({row[0] for row in list(sheet.values)[1:]}, {1, 2, 11, 12})
         self.assertEqual(sheet.max_row, 5)
-        self.assertEqual(sheet['L2'].data_type, 'n')
+        columns = {cell.value: cell.column for cell in sheet[1]}
+        self.assertEqual(sheet.cell(2, columns['Nominal']).data_type, 'n')
+        for row in list(sheet.values)[1:]:
+            company = 'Fixture PT One' if row[0] in (1, 11) else 'Fixture PT Two'
+            project = 'Project 1' if row[0] in (1, 11) else 'Project 2'
+            self.assertEqual(row[columns['Perusahaan'] - 1], company)
+            self.assertEqual(row[columns['Projects'] - 1], project)
         workbook.close()
         self.assertEqual(len(self.query('SELECT value FROM app_settings WHERE key=?',
                                         (export_scheduler.LAST_RUN_KEY,))), 1)

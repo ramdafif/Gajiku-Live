@@ -1,5 +1,6 @@
 {% extends 'layouts/base.html' %}
 {% from 'components/macros.html' import icon, page_heading, metric, status_badge, product_badge, empty_state with context %}
+{% from 'components/cycle_filter.html' import cycle_filter %}
 {% block title %}Riwayat Transaksi{% endblock %}
 {% block breadcrumb %}Riwayat transaksi{% endblock %}
 {% block content %}
@@ -7,7 +8,7 @@
 <details class="export-dropdown" data-export-dropdown>
   <summary class="button button-primary">{{ icon('download') }} Ekspor hasil filter {{ icon('chevron', 'export-chevron') }}</summary>
   <form action="{{ url_for('web.export_filtered_history') }}" method="get" class="export-dropdown-panel" aria-label="Format ekspor hasil filter">
-    {% for key,value in [('q',q),('company',f_company),('project',f_project),('product',product),('status',status),('start',start),('end',end)] %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}
+    {% for key,value in [('q',q),('company',f_company),('project',f_project),('siklus',siklus),('product',product),('status',status),('start',start),('end',end)] %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}
     <p class="export-dropdown-label">Pilih format unduhan</p>
     <button type="submit" name="format" value="xlsx" class="export-dropdown-option">Excel <span>.xlsx</span></button>
     <button type="submit" name="format" value="csv" class="export-dropdown-option">CSV <span>.csv</span></button>
@@ -21,6 +22,7 @@
     <div>
       <h2>Daftar transaksi</h2>
       <p>Default bulan kalender berjalan. Ubah rentang tanggal lalu klik Terapkan untuk periode lain.</p>
+      <p>Siklus / cutoff mengikuti pengaturan saat ini. Siklus bulanan hanya mencakup pegawai tanpa cutoff mingguan aktif.</p>
     </div>
     <span class="badge badge-neutral">{{ rows|length }} hasil</span>
   </div>
@@ -58,6 +60,7 @@
         <option value="urg"{% if product == 'urg' %} selected{% endif %}>Urgent (URG)</option>
       </select>
     </div>
+    {{ cycle_filter('history-cycle', siklus, cycle_options) }}
     <div class="field">
       <label for="history-status">Status</label>
       <select name="status" id="history-status">
@@ -130,6 +133,10 @@
                 <div>
                   <dt>Periode</dt>
                   <dd>{{ row.periode|format_period_label }}</dd>
+                </div>
+                <div>
+                  <dt>Siklus / cutoff</dt>
+                  <dd>{{ row|transaction_cycle_label }}</dd>
                 </div>
                 <div>
                   <dt>Catatan</dt>

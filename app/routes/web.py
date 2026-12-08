@@ -22,12 +22,15 @@ from app.services.email_service import enqueue_email
 from app.services.client_service import client_by_name, employee_assignment, list_clients, list_projects, name_key
 from app.services.company_policy import (effective_reg_limit, user_reg_limit, read_employee_override,
     serialized_policy_write, record_policy_event)
+from app.services.transaction_filters import (MONTHLY_CYCLE_SQL, WEEKLY_CUTOFF_SQL,
+    cycle_filter_options, cycle_filter_sql, normalize_cycle_filter, transaction_cycle_label)
 from app.services.security_service import (business_today, credential_version, rate_limit, require_destructive_reset,
     safe_return_url, serialized_admin_write, serialized_employee_write, serialized_transaction, serialized_withdrawal, token_serializer, withdrawal_key, withdrawal_token)
 from itsdangerous import BadSignature, SignatureExpired
 import hmac
 
 bp = Blueprint("web", __name__)
+bp.add_app_template_filter(transaction_cycle_label, "transaction_cycle_label")
 
 # ===== Health =====
 @bp.route("/health")
@@ -2152,8 +2155,12 @@ def admin_dashboard():
     pending_admin_count = sum(1 for t in (pending_reg + pending_urg) if t["stage"] == "menunggu_admin")
 
     weekly_cutoff_counts = get_weekly_cutoff_counts(db, where_clause, where_params)
+    project_filter_catalog, projects = employee_filter_options(db)
     return render_template(
         "admin_dashboard.html",
+        cycle_options=cycle_filter_options(db, *admin_employee_scope(db)),
+        project_filter_catalog=project_filter_catalog,
+        projects=projects,
         recent=recent,
         enabled_products=enabled_products,
         pending_admin_count=pending_admin_count,
@@ -2291,7 +2298,8 @@ def filtered_history_query(db):
     product = (request.args.get("product") or "").strip()
     sql = f"""
         SELECT t.id, t.tanggal, t.periode, t.nominal, t.admin_fee, t.status, t.product,
-               t.keterangan, t.created_at, COALESCE(p.siklus_gaji,'A') AS siklus,
+               t.keterangan, t.created_at, {MONTHLY_CYCLE_SQL} AS siklus,
+               {WEEKLY_CUTOFF_SQL} AS cutoff_hari,
                u.name AS nama, u.email AS email_user,
                COALESCE(p.perusahaan_induk, '') AS company,
                COALESCE(p.perusahaan, '') AS project,
@@ -2333,6 +2341,9 @@ def filtered_history_query(db):
         sql += " AND t.product = ?"
         params.append(product)
 
+    cycle_clause, cycle_params = cycle_filter_sql(request.args.get("siklus"))
+    sql += cycle_clause
+    params.extend(cycle_params)
     sql += " ORDER BY t.tanggal DESC, t.id DESC"
 
     return sql, params
@@ -2383,6 +2394,8 @@ def admin_riwayat():
 
     return render_template(
         "admin_riwayat.html",
+        cycle_options=cycle_filter_options(db, *admin_employee_scope(db)),
+        siklus=normalize_cycle_filter(request.args.get("siklus")),
         rows=rows,
         q=q,
         status=status,
@@ -2408,16 +2421,12 @@ def export_filtered_history():
     sql, params = filtered_history_query(get_db())
     rows = get_db().execute(sql, params).fetchall()
     file_format = "xlsx" if request.args.get("format") == "xlsx" else "csv"
-    headers = ["ID", "Tanggal", "Periode", "ID Pegawai", "Pegawai", "Email", "Perusahaan", "Jabatan",
-               "Tipe Rekening", "No_Rek Bank", "Produk", "Nominal", "Admin", "Status", "Keterangan", "Dibuat"]
+    headers = ["ID", "Tanggal", "Periode", "ID Pegawai", "Pegawai", "Email", "Perusahaan", "Projects", "Jabatan",
+               "Tipe Rekening", "No_Rek Bank", "Siklus", "Produk", "Nominal", "Admin", "Status", "Keterangan", "Dibuat"]
     values = [[row["id"], row["tanggal"], format_period_label(row["periode"]), row["id_pegawai"], row["nama"],
-               row["email_user"], row["project"], row["jabatan"], short_rekening_label(row["rekening_tujuan_label"]),
-               row["no_rekening"], row["product"], row["nominal"], row["admin_fee"], row["status"],
+               row["email_user"], row["company"], row["project"], row["jabatan"], short_rekening_label(row["rekening_tujuan_label"]),
+               row["no_rekening"], transaction_cycle_label(row), row["product"], row["nominal"], row["admin_fee"], row["status"],
                row["keterangan"] or "", row["created_at"]] for row in rows]
-    if session.get("is_superadmin"):
-        headers.insert(10, "Siklus")
-        for output, row in zip(values, rows):
-            output.insert(10, row["siklus"])
     from flask import Response
     return Response(build_spreadsheet_bytes(headers, values, file_format), mimetype=SPREADSHEET_MIMETYPES[file_format],
                     headers={"Content-Disposition": f'attachment; filename="ekspor_hasil_filter.{file_format}"'})
@@ -2437,12 +2446,15 @@ def admin_export():
     status  = (request.args.get("status") or "").strip()    # "sukses"/"on-proses"/"ditolak"/"dibatalkan"/""
 
     # Join yang benar: t.user_id -> users.id, lalu cocokkan pegawai via email (LEFT JOIN)
-    sql = """
+    sql = f"""
         SELECT t.id, t.tanggal, t.periode,
                u.name   AS pegawai,
                u.email  AS email_user,
                COALESCE(p.id_pegawai,'') AS id_pegawai,
-               COALESCE(p.perusahaan,'') AS perusahaan,
+               COALESCE(p.perusahaan_induk,'') AS perusahaan,
+               COALESCE(p.perusahaan,'') AS project,
+               {MONTHLY_CYCLE_SQL} AS siklus,
+               {WEEKLY_CUTOFF_SQL} AS cutoff_hari,
                COALESCE(p.jabatan,'')    AS jabatan,
                COALESCE(NULLIF(t.rekening_tujuan,''), p.no_rekening, '') AS no_rekening,
                COALESCE(NULLIF(t.rekening_tujuan_label,''), 'No_Rek Bank') AS rekening_tujuan_label,
@@ -2455,6 +2467,17 @@ def admin_export():
     db = get_db()
     scope, params = admin_employee_scope(db)
     sql += f" AND {scope}"
+    company = (request.args.get("company") or "").strip()
+    project = (request.args.get("project") or "").strip()
+    if session.get("is_superadmin") and company:
+        sql += " AND LOWER(TRIM(COALESCE(p.perusahaan_induk,''))) = ?"
+        params.append(company.lower())
+    if project:
+        sql += " AND LOWER(TRIM(COALESCE(p.perusahaan,''))) = ?"
+        params.append(project.lower())
+    cycle_clause, cycle_params = cycle_filter_sql(request.args.get("siklus"))
+    sql += cycle_clause
+    params.extend(cycle_params)
     if periode:
         if periode.startswith("W:"):
             sql += " AND t.periode = ?"
@@ -2474,11 +2497,11 @@ def admin_export():
     rows = db.execute(sql, params).fetchall()
 
     file_format = "xlsx" if request.args.get("format") == "xlsx" else "csv"
-    headers = ["ID","Tanggal","Periode","ID Pegawai","Pegawai","Email","Perusahaan","Jabatan","Tipe Rekening","No_Rek Bank",
+    headers = ["ID","Tanggal","Periode","ID Pegawai","Pegawai","Email","Perusahaan","Projects","Jabatan","Tipe Rekening","No_Rek Bank","Siklus",
                "Produk","Nominal","Admin","Status","Keterangan","Dibuat"]
     values = ([
         row["id"], row["tanggal"], format_period_label(row["periode"]), row["id_pegawai"], row["pegawai"], row["email_user"],
-        row["perusahaan"], row["jabatan"], short_rekening_label(row["rekening_tujuan_label"]), row["no_rekening"], row["product"], row["nominal"], row["admin_fee"],
+        row["perusahaan"], row["project"], row["jabatan"], short_rekening_label(row["rekening_tujuan_label"]), row["no_rekening"], transaction_cycle_label(row), row["product"], row["nominal"], row["admin_fee"],
         row["status"], (row["keterangan"] or ""), row["created_at"]
     ] for row in rows)
     data = build_spreadsheet_bytes(headers, values, file_format)
@@ -3676,8 +3699,12 @@ def superadmin_dashboard():
     dashboard_template = "superadmin_dashboard.html" if session.get("is_superadmin") else "admin_dashboard.html"
 
     weekly_cutoff_counts = get_weekly_cutoff_counts(db, employee_scope, scope_params)
+    project_filter_catalog, projects = employee_filter_options(db, company_selected)
     return render_template(
         dashboard_template,
+        cycle_options=cycle_filter_options(db, *admin_employee_scope(db)),
+        project_filter_catalog=project_filter_catalog,
+        projects=projects,
         mk=mk,
         total_pegawai=total_pegawai,
         total_register=total_register,
@@ -4063,6 +4090,8 @@ def superadmin_riwayat():
 
     return render_template(
         "superadmin_riwayat.html",
+        cycle_options=cycle_filter_options(db, *admin_employee_scope(db)),
+        siklus=normalize_cycle_filter(request.args.get("siklus")),
         rows=rows,
         companies=companies,       
         f_company=f_company,       
@@ -4207,7 +4236,8 @@ def superadmin_export_range():
     start_raw = (request.args.get("start") or "").strip()
     end_raw = (request.args.get("end") or "").strip()
     company = (request.args.get("company") or "").strip()
-    siklus = (request.args.get("siklus") or "all").strip().upper()
+    project = (request.args.get("project") or "").strip()
+    siklus = normalize_cycle_filter(request.args.get("siklus"))
 
     def parse_date_in(ddmmyyyy_raw):
         raw = (ddmmyyyy_raw or "").strip()
@@ -4229,10 +4259,6 @@ def superadmin_export_range():
     if start_dt > end_dt:
         flash("Tanggal awal tidak boleh lebih besar dari tanggal akhir.", "error")
         return redirect(url_for("web.superadmin_dashboard"))
-
-    valid_weekly_filter = siklus.startswith("W") and siklus[1:].isdigit() and int(siklus[1:]) in range(7)
-    if siklus not in (*VALID_SIKLUS, "ALL") and not valid_weekly_filter:
-        siklus = "ALL"
 
     def format_ddmmyyyy(raw):
         try:
@@ -4270,16 +4296,18 @@ def superadmin_export_range():
             except Exception:
                 return str(raw)
 
-    sql = """
+    sql = f"""
         SELECT t.id, t.tanggal, t.periode,
                u.name   AS pegawai,
                u.email  AS email_user,
                COALESCE(p.id_pegawai,'') AS id_pegawai,
-               COALESCE(p.perusahaan,'') AS perusahaan,
+               COALESCE(p.perusahaan_induk,'') AS perusahaan,
+               COALESCE(p.perusahaan,'') AS project,
                COALESCE(p.jabatan,'')    AS jabatan,
                COALESCE(NULLIF(t.rekening_tujuan,''), p.no_rekening, '') AS no_rekening,
                COALESCE(NULLIF(t.rekening_tujuan_label,''), 'No_Rek Bank') AS rekening_tujuan_label,
-               COALESCE(p.siklus_gaji,'A') AS siklus,
+               {MONTHLY_CYCLE_SQL} AS siklus,
+               {WEEKLY_CUTOFF_SQL} AS cutoff_hari,
                t.product, t.nominal, t.admin_fee, t.status, t.keterangan, t.created_at
           FROM transactions t
           JOIN users u         ON u.id = t.user_id
@@ -4288,33 +4316,27 @@ def superadmin_export_range():
     """
     params = [start_dt.isoformat(), end_dt.isoformat()]
 
-    weekly_siklus = None
-    if siklus.startswith("W") and siklus[1:].isdigit() and int(siklus[1:]) in range(7):
-        weekly_siklus = int(siklus[1:])
-        sql += """ AND (
-            SELECT c.cutoff_hari FROM clients c
-            WHERE c.name_key = LOWER(TRIM(p.perusahaan_induk))
-              AND c.cutoff_mingguan_aktif=1 LIMIT 1
-        ) = ?"""
-        params.append(weekly_siklus)
-    elif siklus in VALID_SIKLUS:
-        sql += " AND COALESCE(p.siklus_gaji,'A') = ?"
-        params.append(siklus)
+    cycle_clause, cycle_params = cycle_filter_sql(siklus)
+    sql += cycle_clause
+    params.extend(cycle_params)
 
     if company:
         sql += " AND LOWER(TRIM(COALESCE(p.perusahaan_induk,''))) = ?"
         params.append(company.lower())
+    if project:
+        sql += " AND LOWER(TRIM(COALESCE(p.perusahaan,''))) = ?"
+        params.append(project.lower())
 
     sql += " ORDER BY t.tanggal DESC, t.id DESC"
 
     rows = get_db().execute(sql, params).fetchall()
 
     file_format = "xlsx" if request.args.get("format") == "xlsx" else "csv"
-    headers = ["ID","Tanggal","Periode","ID Pegawai","Pegawai","Email","Perusahaan","Jabatan","Tipe Rekening","No_Rek Bank","Siklus",
+    headers = ["ID","Tanggal","Periode","ID Pegawai","Pegawai","Email","Perusahaan","Projects","Jabatan","Tipe Rekening","No_Rek Bank","Siklus",
                "Produk","Nominal","Admin","Status","Keterangan","Dibuat"]
     values = ([
         row["id"], format_ddmmyyyy(row["tanggal"]), format_period_label(row["periode"]), row["id_pegawai"], row["pegawai"], row["email_user"],
-        row["perusahaan"], row["jabatan"], short_rekening_label(row["rekening_tujuan_label"]), row["no_rekening"], row["siklus"], row["product"], row["nominal"],
+        row["perusahaan"], row["project"], row["jabatan"], short_rekening_label(row["rekening_tujuan_label"]), row["no_rekening"], transaction_cycle_label(row), row["product"], row["nominal"],
         row["admin_fee"], row["status"], (row["keterangan"] or ""), format_created_at(row["created_at"])
     ] for row in rows)
     data = build_spreadsheet_bytes(headers, values, file_format)
@@ -4323,7 +4345,7 @@ def superadmin_export_range():
     if company:
         safe_company = company.replace(' ', '_')[:50]
         fname += f"_company_{safe_company}"
-    if siklus in VALID_SIKLUS or weekly_siklus is not None:
+    if siklus != "ALL":
         fname += f"_siklus_{siklus}"
     fname = secure_filename(fname) + f".{file_format}"
 

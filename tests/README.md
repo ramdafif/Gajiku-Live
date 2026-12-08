@@ -52,6 +52,16 @@ memakai perusahaan induk, dan rekap cutoff menghitung setiap pegawai sekali.
 Attachment XLSX scheduler, penundaan run berikutnya setelah sukses, serta retry
 email gagal diuji tanpa menulis file operasional atau menghubungi SMTP.
 
+`test_transaction_filters.py` mencocokkan siklus A-D dan cutoff Senin-Minggu
+antara riwayat, total hasil filter, XLSX/CSV, dan ekspor kustom admin/superadmin.
+Siklus bulanan mengecualikan pegawai dengan cutoff mingguan aktif; skema mengikuti
+pengaturan pegawai/perusahaan saat ini dan tidak mengubah rentang tanggal pilihan.
+Kolom Perusahaan bersumber dari `pegawai.perusahaan_induk`, sedangkan Projects
+dari `pegawai.perusahaan`, termasuk ekspor otomatis. Pengujian juga mencakup
+project kosong, filter tidak valid, admin project lama, dan admin tanpa perusahaan.
+Pilihan dropdown hanya mencakup skema efektif yang digunakan pegawai dalam
+cakupan akses admin; siklus fallback bulanan tidak ditawarkan untuk cutoff mingguan aktif.
+
 Rekonsiliasi fee membandingkan kolom Admin transaksi sukses di XLSX/CSV (endpoint
 admin dan superadmin) dengan kartu periode dan rekap bulanan superadmin, termasuk
 REG/URG, batas bulan kalender versus kunci periode mingguan, perubahan setting PPN
