@@ -682,7 +682,51 @@ class AuditRegression(unittest.TestCase):
         data.update(produk='urg', nominal='1500000')
         self.assertEqual(self.post('/tarik-gaji', data).status_code, 302)
         self.assertEqual(self.query('SELECT nominal,product,admin_fee FROM transactions'),
-                         [{'nominal': 1500000, 'product': 'urg', 'admin_fee': 15000}])
+                         [{'nominal': 1500000, 'product': 'urg', 'admin_fee': 225000}])
+
+    def test_withdrawal_precise_fee(self):
+        self.prepare_company_limit_withdrawal()
+        self.query("UPDATE pegawai SET admin_fee_flat=17000 WHERE id=1")
+        for day, product, nominal, salary, expected in [
+            (3, 'urg', 300000, 6000000, 51000),
+            (3, 'urg', 1700000, 6000000, 289000),
+            (3, 'reg', 300000, 6000000, 17000),
+            (30, 'urg', 3000000, 6000000, 510000),
+            (3, 'urg', 1900000, 3800000, 510000),
+            (3, 'urg', 63334, 3800000, 34000),
+        ]:
+            with self.subTest(day=day, product=product, nominal=nominal), \
+                    patch.object(web, 'current_sim_date', return_value=datetime(2026, 12, day).date()), \
+                    patch.object(web, 'get_ppn_enabled', return_value=False):
+                self.query("DELETE FROM transactions")
+                self.query("UPDATE users SET gaji=? WHERE id=1", (salary,))
+                self.query("UPDATE pegawai SET gaji=? WHERE id=1", (salary,))
+                self.assertEqual(self.company_withdrawal_config()['periodDays'], 30)
+                data = self.withdrawal_data()
+                data.update(produk=product, nominal=str(nominal), tanggal=str(day))
+                self.assertEqual(self.post('/tarik-gaji', data).status_code, 302)
+                self.assertEqual(self.query("SELECT admin_fee FROM transactions"), [{'admin_fee': expected}])
+
+    def test_withdrawal_weekly_precise_fee_and_ppn(self):
+        self.prepare_company_limit_withdrawal()
+        self.query("UPDATE clients SET cutoff_mingguan_aktif=1 WHERE id=1")
+        self.query("UPDATE pegawai SET admin_fee_flat=17000 WHERE id=1")
+        self.enterContext(patch.object(web, 'get_ppn_enabled', return_value=True))
+        self.assertEqual(self.company_withdrawal_config()['periodDays'], 7)
+        data = self.withdrawal_data()
+        data.update(produk='urg', nominal='750000')
+        self.assertEqual(self.post('/tarik-gaji', data).status_code, 302)
+        self.assertEqual(self.query("SELECT admin_fee FROM transactions"), [{'admin_fee': 132090}])
+
+    def test_withdrawal_cycle_b_historical_balance(self):
+        self.prepare_company_limit_withdrawal()
+        self.query("UPDATE pegawai SET siklus_gaji='B',admin_fee_flat=17000 WHERE id=1")
+        for day, amount, fee in [('2026-11-21', 2000000, 255000), ('2026-12-15', 1000000, 17000)]:
+            self.query("INSERT INTO transactions(user_id,tanggal,periode,nominal,admin_fee,status,created_at,product) "
+                       "VALUES(1,?,'2026-11',?,?,'sukses',?,'urg')", (day, amount, fee, day))
+        for day, remaining in [(15, 0), (16, 3000000), (17, 3000000)]:
+            with patch.object(web, 'current_sim_date', return_value=datetime(2026, 12, day).date()):
+                self.assertEqual(self.company_withdrawal_config()['sisaPlafon'], remaining)
 
     def test_inactive_admin_env_cannot_bypass(self):
         self.app.config.update(ADMIN_EMAIL='disabled@fixture.test',ADMIN_PASSWORD=PASSWORD)

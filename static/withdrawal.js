@@ -28,17 +28,9 @@
     if (!nominal) return 0;
     let baseFee = config.fee;
     if (product() === "urg") {
-      const availableRegular = Math.max(
-        config.dailyLimit * config.day - config.totalUsed,
-        0,
-      );
-      const regularPortion = Math.min(nominal, availableRegular);
-      const urgentPortion = Math.max(nominal - regularPortion, 0);
-      baseFee =
-        (regularPortion > 0 ? config.fee : 0) +
-        (config.dailyLimit > 0
-          ? Math.ceil(urgentPortion / config.dailyLimit) * config.fee
-          : 0);
+      if (config.plafon <= 0) return 0;
+      const units = Math.ceil((nominal * config.periodDays) / config.plafon);
+      baseFee = units * config.fee;
     }
     return config.ppn ? Math.floor((baseFee * 111 + 99) / 100) : baseFee;
   };

@@ -20,7 +20,7 @@ const element = (properties = {}) => ({
   ...properties,
 });
 
-const setup = ({ regMax, saldo = 2500000, product = "reg" }) => {
+const setup = ({ regMax, saldo = 2500000, product = "reg", overrides = {} }) => {
   const amount = element();
   const selectedProduct = element({ value: product });
   const account = element();
@@ -39,19 +39,35 @@ const setup = ({ regMax, saldo = 2500000, product = "reg" }) => {
     "[data-amount-error]": error,
     "[data-withdraw-confirm]": element(),
   };
+  const preview = element();
   const config = element({ textContent: JSON.stringify({
     regMax, saldo, sisaPlafon: 3000000, plafon: 3000000,
-    totalUsed: 0, dailyLimit: 100000, day: 25, fee: 15000, ppn: false,
+    totalUsed: 0, dailyLimit: 100000, day: 25, fee: 15000, ppn: false, periodDays: 30, ...overrides,
   }) });
   const document = {
     querySelector: (selector) => selectors[selector],
     getElementById: (id) => id === "withdrawal-config" ? config : element(),
     querySelectorAll: (selector) => selector === "[data-preset]" ? presets
-      : selector === "[data-limit-label]" ? [label] : [],
+      : selector === "[data-limit-label]" ? [label] : selector.includes("data-preview-fee") ? [preview] : [],
   };
   vm.runInNewContext(source, { document, Intl });
-  return { amount, selectedProduct, error, label, presets };
+  return { preview, amount, selectedProduct, error, label, presets };
 };
+
+test("preview prices the entire URG amount using the exact period fraction", () => {
+  for (const [product, nominal, plafon, periodDays, expected] of [
+    ["urg", 300000, 3000000, 30, 51000],
+    ["urg", 1700000, 3000000, 30, 289000],
+    ["reg", 300000, 3000000, 30, 17000],
+    ["urg", 1900000, 1900000, 30, 510000],
+    ["urg", 700000, 700000, 7, 119000],
+  ]) {
+    const state = setup({ regMax: 1000000, product, overrides: { day: 3, fee: 17000, plafon, periodDays } });
+    state.amount.value = String(nominal);
+    state.amount.listeners.get("input")();
+    assert.equal(Number(state.preview.textContent.replace(/\D/g, "")), expected);
+  }
+});
 
 for (const regMax of [500000, 1000000, 2000000]) {
   test(`maximum preset and validation use company limit ${regMax}`, () => {

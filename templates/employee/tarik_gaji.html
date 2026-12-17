@@ -137,7 +137,7 @@
             <dd data-preview-total>Rp0</dd>
           </div>
         </dl>
-        <p class="field-hint">{{ 'Biaya admin termasuk PPN 11%. ' if ppn_enabled else '' }}Nilai akhir dan kelayakan dihitung kembali oleh server.</p>
+        <p class="field-hint">{{ 'Biaya admin termasuk PPN 11%. ' if ppn_enabled else '' }}Biaya URG dihitung dari seluruh nominal dibagi plafon per hari sebelum pembulatan. Pecahan hari dibulatkan ke atas. Nilai akhir dan kelayakan dihitung kembali oleh server.</p>
       </div>
     </section>
     <div class="mini-note">{{ icon('shield') }}<p>Sesuaikan nominal pengajuan dengan kebutuhan dan sisa plafon.</p>
@@ -187,6 +187,6 @@
     <button type="button" class="button button-primary" data-withdraw-confirm>Ya, kirim pengajuan {{ icon('arrow-right') }}</button>
   </div>
 </dialog>
-<script type="application/json" id="withdrawal-config">{{ {'saldo': limits.saldo, 'plafon': limits.plafon, 'sisaPlafon': limits.sisa_plafon, 'totalUsed': limits.total_sukses, 'dailyLimit': limits.limit_harian, 'day': limits.hari_ke, 'regMax': REG_WITHDRAWAL_MAX, 'fee': ADMIN_FEE, 'ppn': ppn_enabled}|tojson }}</script>
+<script type="application/json" id="withdrawal-config">{{ {'saldo': limits.saldo, 'plafon': limits.plafon, 'sisaPlafon': limits.sisa_plafon, 'periodDays': limits.limit_period_days, 'totalUsed': limits.total_sukses, 'dailyLimit': limits.limit_harian, 'day': limits.hari_ke, 'regMax': REG_WITHDRAWAL_MAX, 'fee': ADMIN_FEE, 'ppn': ppn_enabled}|tojson }}</script>
 {% endblock %}
-{% block scripts %}<script src="{{ url_for('static', filename='withdrawal.js') }}?v=20261017" defer></script>{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='withdrawal.js') }}?v=20261217-urg" defer></script>{% endblock %}

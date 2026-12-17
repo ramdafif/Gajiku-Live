@@ -1522,26 +1522,15 @@ def tarik_gaji():
         
         else:
             # ————— URG —————
-            plafon        = int(lim_day["plafon"] or 0)
-            total_sukses  = int(lim_day["total_sukses"] or 0)
-            limit_harian  = int(lim_day["limit_harian"] or 0)
-            hari_ke       = int(lim_day["hari_ke"] or 1)  
-            sisa_plafon   = max(plafon - total_sukses, 0)
-
-            limit_urg_max = sisa_plafon
+            plafon = lim_day["plafon"]
+            limit_urg_max = lim_day["sisa_plafon"]
             if nominal > limit_urg_max:
                 flash(f"Permintaan melebihi limit URG. Maksimal URG saat ini: {rupiah_format(limit_urg_max)}.", "error")
                 return render_tarik(at_day, lim_day, selected_product, selected_rekening_key)
 
-            saldo_reg_tersedia = max(limit_harian * hari_ke - total_sukses, 0)
-
-            reg_portion = min(nominal, saldo_reg_tersedia)
-            urg_portion = max(nominal - reg_portion, 0)
-
-            fee_reg = admin_fee_base if reg_portion > 0 else 0
-            fee_urg = math.ceil(urg_portion / limit_harian) * admin_fee_base if limit_harian > 0 else 0
-
-            admin_fee = apply_ppn(fee_reg + fee_urg)
+            # Hitung seluruh nominal URG sebelum pembulatan limit harian.
+            units = (nominal * lim_day["limit_period_days"] + plafon - 1) // plafon
+            admin_fee = apply_ppn(units * admin_fee_base)
 
         # --- Window pembatalan 25 detik ---
         from datetime import datetime, timedelta # Pastikan diimport
